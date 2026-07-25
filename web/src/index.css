@@ -1,0 +1,224 @@
+@import 'tailwindcss';
+
+/* ==========================================================================
+   INMASYS — Sistema de diseño
+
+   Reglas duras de este proyecto:
+     · Cero degradados. Todo color es plano.
+     · Redondeo sutil: 4 / 6 / 8 px. Nada de píldoras ni burbujas.
+     · La jerarquía se construye con borde y color de superficie, no con sombra.
+       Las sombras solo aparecen donde algo flota de verdad (diálogos, menús).
+     · Iconografía de línea, 1.5 px, tamaño 16–18 px.
+   ========================================================================== */
+
+@theme {
+  /* ---- Neutros -------------------------------------------------------- */
+  --color-canvas: #f7f7f8;
+  --color-surface: #ffffff;
+  --color-subtle: #f4f4f5;
+  --color-line: #e4e4e7;
+  --color-line-strong: #d4d4d8;
+
+  --color-ink: #18181b;
+  --color-ink-soft: #52525b;
+  --color-ink-muted: #71717a;
+  --color-ink-faint: #a1a1aa;
+
+  /* ---- Marca ---------------------------------------------------------- */
+  --color-brand: #2563eb;
+  --color-brand-hover: #1d4ed8;
+  --color-brand-active: #1e40af;
+  --color-brand-soft: #eff6ff;
+  --color-brand-line: #bfdbfe;
+  --color-on-brand: #ffffff;
+
+  /* ---- Semánticos ----------------------------------------------------- */
+  --color-positive: #15803d;
+  --color-positive-soft: #f0fdf4;
+  --color-positive-line: #bbf7d0;
+
+  --color-caution: #b45309;
+  --color-caution-soft: #fffbeb;
+  --color-caution-line: #fde68a;
+
+  --color-critical: #dc2626;
+  --color-critical-hover: #b91c1c;
+  --color-critical-soft: #fef2f2;
+  --color-critical-line: #fecaca;
+
+  --color-neutral-soft: #f4f4f5;
+  --color-neutral-line: #e4e4e7;
+
+  /* ---- Radios: sutiles, nunca redondeados de más ---------------------- */
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* ---- Sombras: mínimas, solo para capas flotantes -------------------- */
+  --shadow-pop: 0 4px 16px -4px rgb(24 24 27 / 0.12), 0 1px 3px rgb(24 24 27 / 0.06);
+  --shadow-panel: 0 16px 48px -12px rgb(24 24 27 / 0.18);
+
+  /* ---- Tipografía ----------------------------------------------------- */
+  --font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* ---- Tema oscuro: mismos tokens, otros valores ------------------------ */
+@layer base {
+  .dark {
+    --color-canvas: #09090b;
+    --color-surface: #121215;
+    --color-subtle: #1a1a1e;
+    --color-line: #27272a;
+    --color-line-strong: #3f3f46;
+
+    --color-ink: #fafafa;
+    --color-ink-soft: #d4d4d8;
+    --color-ink-muted: #a1a1aa;
+    --color-ink-faint: #71717a;
+
+    --color-brand: #3b82f6;
+    --color-brand-hover: #60a5fa;
+    --color-brand-active: #2563eb;
+    --color-brand-soft: #16233c;
+    --color-brand-line: #1e3a6b;
+    --color-on-brand: #ffffff;
+
+    --color-positive: #4ade80;
+    --color-positive-soft: #10231a;
+    --color-positive-line: #14532d;
+
+    --color-caution: #fbbf24;
+    --color-caution-soft: #241c0c;
+    --color-caution-line: #573c0c;
+
+    --color-critical: #f87171;
+    --color-critical-hover: #fca5a5;
+    --color-critical-soft: #2a1315;
+    --color-critical-line: #5c1f22;
+
+    --color-neutral-soft: #1a1a1e;
+    --color-neutral-line: #27272a;
+
+    --shadow-pop: 0 4px 16px -4px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+    --shadow-panel: 0 16px 48px -12px rgb(0 0 0 / 0.6);
+  }
+}
+
+/* Variante `dark:` gobernada por la clase en <html>, no por el sistema:
+   así el conmutador de tema de la app manda sobre la preferencia del SO. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Foco visible y consistente en todo el producto. */
+  :focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+
+  /* Quita el fondo amarillo que Chrome inyecta en el autocompletado. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--color-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--color-surface) inset;
+    caret-color: var(--color-ink);
+  }
+
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+
+  ::selection {
+    background-color: var(--color-brand-soft);
+    color: var(--color-brand-active);
+  }
+}
+
+@layer components {
+  /* Barra de desplazamiento discreta, del color de la interfaz. */
+  .scroll-slim {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  .scroll-slim::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  .scroll-slim::-webkit-scrollbar-thumb {
+    background-color: var(--color-line-strong);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+  .scroll-slim::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes shimmer {
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  .animate-fade-in {
+    animation: fade-in 120ms ease-out;
+  }
+
+  .animate-rise-in {
+    animation: rise-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-fade-in,
+    .animate-rise-in {
+      animation: none;
+    }
+  }
+}

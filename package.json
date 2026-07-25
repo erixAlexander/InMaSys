@@ -1,0 +1,35 @@
+{
+  "name": "inmasys",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Plataforma SaaS modular. Modulo inicial: Inventario.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "npm install && cd web && npm install && cd ../functions && npm install",
+    "dev": "npm --prefix web run dev",
+    "dev:local": "node scripts/dev-local.mjs",
+    "build": "npm --prefix web run build && npm --prefix functions run build",
+    "typecheck": "npm --prefix web run typecheck && npm --prefix functions run typecheck",
+    "lint": "npm --prefix web run lint",
+    "emulators": "firebase emulators:start",
+    "emulators:kill": "node scripts/kill-emulators.mjs",
+    "validate:rules": "firebase emulators:exec --only firestore,storage \"node scripts/validate-rules.mjs\"",
+    "audit:indexes": "node scripts/audit-indexes.mjs",
+    "deploy": "npm run build && firebase deploy",
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes,storage",
+    "deploy:functions": "firebase deploy --only functions",
+    "deploy:hosting": "npm --prefix web run build && firebase deploy --only hosting",
+    "grant:superadmin": "node scripts/grant-superadmin.mjs",
+    "seed:emulator": "node scripts/seed-emulator.mjs"
+  },
+  "dependencies": {
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "firebase-admin": "^13.6.0"
+  },
+  "//": "zod vive en la raiz porque /shared lo importa y ese codigo lo consumen tanto web/ como functions/. Una sola copia, una sola version."
+}

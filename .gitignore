@@ -1,0 +1,43 @@
+# Dependencias
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+dist/
+build/
+lib/
+*.tsbuildinfo
+
+# Entorno / secretos
+.env
+.env.local
+.env.*.local
+serviceAccount*.json
+*-firebase-adminsdk-*.json
+
+# Firebase
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
+.runtimeconfig.json
+emulator-data/
+
+# Copia sincronizada del modelo compartido (se genera en build)
+functions/src/shared/
+
+# Editores / SO
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Logs
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*

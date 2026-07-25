@@ -1,0 +1,337 @@
+rules_version = '2';
+
+// ============================================================================
+//  INMASYS - Reglas de seguridad de Firestore
+// ============================================================================
+//  Principio: la autorizacion se resuelve LEYENDO EL TOKEN, nunca la base.
+//  Los claims (sa / tid / role / act) los escribe unicamente el Admin SDK desde
+//  Cloud Functions, asi que ninguna regla necesita un get() y ninguna
+//  comprobacion de permisos genera una lectura facturable.
+//
+//  Claims:
+//    sa   : true si es super admin de la plataforma
+//    tid  : id del tenant al que pertenece el usuario
+//    role : owner | admin | manager | viewer
+//    act  : false si el tenant esta suspendido o el miembro deshabilitado
+//
+//  Todo lo que cambia permisos, roles o estructura de cuentas pasa por
+//  Cloud Functions. El cliente escribe unicamente datos de negocio.
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------- auth
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function tok() {
+      return request.auth.token;
+    }
+
+    function isSuper() {
+      return signedIn() && tok().get('sa', false) == true;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Miembro con acceso vigente al tenant indicado.
+    function memberOf(tenantId) {
+      return signedIn()
+        && tok().get('act', false) == true
+        && tok().get('tid', '') == tenantId;
+    }
+
+    function rank(r) {
+      return r == 'owner' ? 4
+           : r == 'admin' ? 3
+           : r == 'manager' ? 2
+           : r == 'viewer' ? 1
+           : 0;
+    }
+
+    function atLeast(tenantId, minRole) {
+      return memberOf(tenantId) && rank(tok().get('role', '')) >= rank(minRole);
+    }
+
+    // ---------------------------------------------------------------- utils
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function onlyChanged(allowed) {
+      return changedKeys().hasOnly(allowed);
+    }
+
+    function unchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    function isServerTime(field) {
+      return request.resource.data[field] == request.time;
+    }
+
+    function str(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // ================================================================
+    //  /users/{uid} - indice global uid -> tenant
+    //  Solo lo escribe el Admin SDK: contiene el espejo de los claims.
+    // ================================================================
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isSuper();
+
+      // Unica excepcion: el propio usuario sella su ultimo acceso. Es una
+      // escritura por sesion y ahorra una invocacion de function en cada login.
+      allow update: if isSelf(uid)
+                    && onlyChanged(['lastLoginAt'])
+                    && isServerTime('lastLoginAt');
+
+      allow create, delete: if false;
+    }
+
+    // ================================================================
+    //  /slugs/{slug} - reserva de identificadores unicos de tenant
+    //  Lectura solo para el super admin (comprobar disponibilidad en el alta).
+    // ================================================================
+    match /slugs/{slug} {
+      allow read: if isSuper();
+      allow write: if false;
+    }
+
+    // ================================================================
+    //  /platform/** - catalogos globales (planes, flags)
+    //  Legibles por cualquier usuario autenticado. Nada sensible aqui.
+    // ================================================================
+    match /platform/{docId=**} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ================================================================
+    //  /platformNotes/{noteId} - notas internas de la consola
+    //
+    //  Coleccion aparte de /platform justamente porque aquella es legible
+    //  por todos los usuarios autenticados y esto no debe serlo.
+    //  Es el unico sitio donde el super admin escribe directo a Firestore:
+    //  no cambia permisos ni estructura, asi que no justifica una function.
+    // ================================================================
+    match /platformNotes/{noteId} {
+      function validNote(d) {
+        return str(d.title, 1, 160)
+          && d.body is string
+          && d.body.size() <= 20000
+          && d.pinned is bool;
+      }
+
+      allow read: if isSuper();
+
+      allow create: if isSuper()
+                    && validNote(request.resource.data)
+                    && request.resource.data.createdBy == request.auth.uid
+                    && isServerTime('createdAt')
+                    && isServerTime('updatedAt');
+
+      allow update: if isSuper()
+                    && validNote(request.resource.data)
+                    && unchanged('createdAt')
+                    && unchanged('createdBy')
+                    && isServerTime('updatedAt');
+
+      allow delete: if isSuper();
+    }
+
+    // ================================================================
+    //  /tenants/{tenantId} - cuenta cliente
+    // ================================================================
+    match /tenants/{tenantId} {
+
+      allow read: if memberOf(tenantId) || isSuper();
+
+      // Alta, baja, plan, modulos y estado: solo Cloud Functions.
+      allow create, delete: if false;
+
+      // El cliente puede ajustar su propia configuracion y datos de contacto.
+      // Plan, limites, estado, modulos y contadores quedan fuera de su alcance.
+      allow update: if atLeast(tenantId, 'admin')
+                    && onlyChanged(['settings', 'contact', 'updatedAt'])
+                    && isServerTime('updatedAt')
+                    && str(request.resource.data.settings.currency, 3, 3)
+                    && str(request.resource.data.settings.timezone, 3, 64)
+                    && str(request.resource.data.settings.locale, 2, 10)
+                    && str(request.resource.data.contact.name, 0, 120)
+                    && str(request.resource.data.contact.email, 0, 254)
+                    && str(request.resource.data.contact.phone, 0, 32);
+
+      // -------------------------------------------------- miembros
+      // Cambiar un rol implica reescribir claims: siempre via Cloud Function.
+      match /members/{memberUid} {
+        allow read: if memberOf(tenantId) || isSuper();
+        allow write: if false;
+      }
+
+      // -------------------------------------------------- auditoria
+      match /auditLogs/{logId} {
+        allow read: if atLeast(tenantId, 'admin') || isSuper();
+        allow write: if false;
+      }
+
+      // -------------------------------------------------- contadores
+      // Agregados denormalizados que mantiene el servidor.
+      match /counters/{counterId} {
+        allow read: if memberOf(tenantId) || isSuper();
+        allow write: if false;
+      }
+
+      // ==============================================================
+      //  MODULO INVENTARIO
+      // ==============================================================
+
+      // ---- Categorias
+      match /categories/{categoryId} {
+        allow read: if memberOf(tenantId);
+        allow create, update: if atLeast(tenantId, 'manager')
+                              && str(request.resource.data.name, 1, 80);
+        allow delete: if atLeast(tenantId, 'admin');
+      }
+
+      // ---- Ubicaciones / almacenes (estructurales: solo admin)
+      match /locations/{locationId} {
+        allow read: if memberOf(tenantId);
+        allow create, update: if atLeast(tenantId, 'admin')
+                              && str(request.resource.data.name, 1, 80)
+                              && str(request.resource.data.code, 1, 32)
+                              && request.resource.data.type
+                                 in ['warehouse', 'store', 'transit']
+                              && request.resource.data.active is bool
+                              && request.resource.data.isDefault is bool;
+
+        // Borrar un almacen con existencias dejaria stock huerfano. La
+        // comprobacion real la hace la aplicacion; aqui se exige al menos que
+        // este desactivado primero, para que no sea un clic accidental.
+        allow delete: if atLeast(tenantId, 'admin')
+                      && resource.data.active == false;
+      }
+
+      // ---- Proveedores
+      match /suppliers/{supplierId} {
+        allow read: if memberOf(tenantId);
+        allow create, update: if atLeast(tenantId, 'manager')
+                              && str(request.resource.data.name, 1, 120)
+                              && request.resource.data.active is bool
+                              && request.resource.data.searchTokens is list
+                              && request.resource.data.searchTokens.size() <= 80;
+        allow delete: if atLeast(tenantId, 'admin');
+      }
+
+      // ---- Articulos
+      //
+      // El cliente NO escribe articulos directamente: el alta y la edicion
+      // pasan por la callable `upsertItem`, que mantiene los tokens de
+      // busqueda, la lista de codigos de barras y el nombre de la categoria
+      // sincronizados. Permitir la escritura directa dejaria esos campos
+      // derivados a merced de cada pantalla.
+      match /items/{itemId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+      }
+
+      // ---- Existencias. Solo las mueve el motor de movimientos.
+      match /stock/{stockId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+      }
+
+      // ---- Lotes. Nacen y crecen con los movimientos.
+      match /lots/{lotId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+      }
+
+      // ---- Motivos de movimiento
+      match /reasons/{reasonId} {
+        allow read: if memberOf(tenantId);
+        allow create, update: if atLeast(tenantId, 'admin')
+                              && str(request.resource.data.label, 1, 80)
+                              && request.resource.data.type
+                                 in ['in', 'out', 'adjust', 'transfer']
+                              && request.resource.data.active is bool;
+        allow delete: if atLeast(tenantId, 'admin');
+      }
+
+      // ---- Conteos fisicos
+      //
+      // La cabecera la gobierna el servidor: abrir toma una foto del stock y
+      // aplicar genera ajustes con folio. Pero la CAPTURA de cantidades es
+      // escritura directa a proposito: es una hoja de trabajo, no el
+      // inventario, y en una bodega se teclean cientos de lineas seguidas.
+      // Pasar cada una por una function seria una invocacion facturable y un
+      // viaje de red por articulo escaneado.
+      match /counts/{countId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+
+        match /lines/{lineId} {
+          allow read: if memberOf(tenantId);
+
+          // Solo la cantidad contada y su marca de autoria. Lo esperado, el
+          // articulo y el lote vienen de la foto y no se tocan.
+          allow update: if atLeast(tenantId, 'manager')
+                        && onlyChanged(['countedQty', 'countedAt', 'countedBy'])
+                        && (request.resource.data.countedQty == null
+                            || (request.resource.data.countedQty is number
+                                && request.resource.data.countedQty >= 0))
+                        && request.resource.data.countedBy == request.auth.uid;
+
+          // Mercancia que aparece y el sistema no tenia registrada: nace con
+          // cero esperado, para que la diferencia sea toda la cantidad hallada.
+          allow create: if atLeast(tenantId, 'manager')
+                        && request.resource.data.expectedQty == 0
+                        && request.resource.data.applied == false
+                        && str(request.resource.data.itemId, 1, 64);
+
+          allow delete: if false;
+        }
+      }
+
+      // ---- Ordenes de compra
+      //
+      // Todo pasa por Cloud Functions, incluido el borrador. A diferencia de la
+      // hoja de conteo, aqui la cabecera y las lineas tienen que cuadrar entre
+      // si —importes, pendientes, estado— y una OC se edita un par de veces,
+      // no cientos: no hay nada que ganar dejando escribir al cliente.
+      match /purchaseOrders/{poId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+
+        match /lines/{lineId} {
+          allow read: if memberOf(tenantId);
+          allow write: if false;
+        }
+      }
+
+      // ---- Movimientos (kardex).
+      //
+      // Ni siquiera se pueden crear desde el cliente: el folio, el costo
+      // promedio y el saldo resultante los calcula el servidor dentro de una
+      // transaccion junto con las existencias. Un movimiento escrito a mano
+      // seria un kardex que no cuadra con el stock.
+      match /movements/{movementId} {
+        allow read: if memberOf(tenantId);
+        allow write: if false;
+      }
+    }
+
+    // ================================================================
+    //  Todo lo no declarado queda denegado (comportamiento por defecto,
+    //  explicito aqui para que la intencion quede escrita).
+    // ================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

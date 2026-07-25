@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// ============================================================================
+//  INMASYS - Reglas de Cloud Storage
+//  Mismo principio que Firestore: autorizacion resuelta con los claims.
+//  Todo archivo vive bajo el prefijo de su tenant, sin excepciones.
+// ============================================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function tok() {
+      return request.auth.token;
+    }
+
+    function isSuper() {
+      return signedIn() && tok().get('sa', false) == true;
+    }
+
+    function memberOf(tenantId) {
+      return signedIn()
+        && tok().get('act', false) == true
+        && tok().get('tid', '') == tenantId;
+    }
+
+    function rank(r) {
+      return r == 'owner' ? 4
+           : r == 'admin' ? 3
+           : r == 'manager' ? 2
+           : r == 'viewer' ? 1
+           : 0;
+    }
+
+    function atLeast(tenantId, minRole) {
+      return memberOf(tenantId) && rank(tok().get('role', '')) >= rank(minRole);
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(png|jpeg|jpg|webp|avif)');
+    }
+
+    function underMB(mb) {
+      return request.resource.size < mb * 1024 * 1024;
+    }
+
+    // Imagenes de articulos: tenants/{tenantId}/items/{itemId}/{archivo}
+    match /tenants/{tenantId}/items/{itemId}/{fileName} {
+      allow read: if memberOf(tenantId) || isSuper();
+      allow write: if atLeast(tenantId, 'manager') && isImage() && underMB(5);
+    }
+
+    // Logotipo de la cuenta: tenants/{tenantId}/branding/{archivo}
+    match /tenants/{tenantId}/branding/{fileName} {
+      allow read: if memberOf(tenantId) || isSuper();
+      allow write: if atLeast(tenantId, 'admin') && isImage() && underMB(2);
+    }
+
+    // Adjuntos generales del tenant (documentos de compra, etc.)
+    match /tenants/{tenantId}/files/{allPaths=**} {
+      allow read: if memberOf(tenantId) || isSuper();
+      allow write: if atLeast(tenantId, 'manager') && underMB(20);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
